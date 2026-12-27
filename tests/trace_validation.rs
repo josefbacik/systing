@@ -20,6 +20,7 @@ use common::{
 };
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use systing::systing_core::{kernel_release_major_minor, needs_classic_tracepoint};
 use systing::{
     systing, validate_duckdb, validate_parquet_dir, validate_perfetto_trace, Config, KernelHooks,
 };
@@ -5270,7 +5271,9 @@ fn test_e2e_id_arg() {
         .filter(|span| span.is_power_of_two());
     let group_shift = pages_span.map_or(0, usize::trailing_zeros);
 
-    let (tracepoints, tracepoint_instants) = if systing::systing_core::is_old_kernel() {
+    let (tracepoints, tracepoint_instants) = if needs_classic_tracepoint(
+        kernel_release_major_minor(),
+    ) {
         (String::new(), "")
     } else {
         (
@@ -5325,8 +5328,8 @@ fn test_e2e_id_arg() {
     };
 
     // Each new page of the workload, with the page that its thread allocated last, which should
-    // be the same page. The last column is -2 where is_old_kernel() holds, since the config then
-    // has no tracepoint.
+    // be the same page. The last column is -2 on kernels that need classic tracepoints,
+    // since the config then has no tracepoint.
     let new_pages = rows(
         "WITH ids AS (
              SELECT i.id, i.ts, i.utid, x.key, x.int_value AS value

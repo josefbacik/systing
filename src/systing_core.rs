@@ -706,7 +706,7 @@ const MAP_OF_MAPS_BATCH_WAIT_ONCE_KERNEL: (u32, u32) = (6, 8);
 
 /// The running kernel's `major.minor`, from the release string (`6.12.0`,
 /// `6.18.44-custom.2`, `6.6.97-generic`); `None` when it cannot be read or parsed.
-pub(crate) fn kernel_release_major_minor() -> Option<(u32, u32)> {
+pub fn kernel_release_major_minor() -> Option<(u32, u32)> {
     parse_kernel_release(&sysinfo::System::kernel_version()?)
 }
 
@@ -2809,22 +2809,9 @@ pub(crate) fn projected_fd_need(
 
 /// Whether tracepoints take the classic program here, which has no args. attach_probes then
 /// refuses a tracepoint's args.
-pub fn is_old_kernel() -> bool {
-    if let Some(kernel_version) = sysinfo::System::kernel_version() {
-        let parts = kernel_version.split('.').collect::<Vec<&str>>();
-
-        if parts.len() >= 2 {
-            let major = parts[0].parse::<u64>().unwrap_or(0);
-            let minor = parts[1].parse::<u64>().unwrap_or(0);
-
-            // 6.10 is when they added bpf_get_attach_cookie() to raw_tracepoint
-            !(major >= 6 && minor >= 10)
-        } else {
-            false
-        }
-    } else {
-        false
-    }
+pub fn needs_classic_tracepoint(kernel: Option<(u32, u32)>) -> bool {
+    // 6.10 is when they added bpf_get_attach_cookie() to raw_tracepoint
+    kernel.is_some_and(|version| version < (6, 10))
 }
 
 /// The first `stack_sample.stack_event_type` a hardware:/software: trace
@@ -6383,7 +6370,7 @@ pub fn systing(
     let mut perf_counter_names = Vec::new();
     let mut counters = PerfCounters::default();
     let (stop_tx, stop_rx) = channel();
-    let old_kernel = is_old_kernel();
+    let old_kernel = needs_classic_tracepoint(kernel);
 
     setup_perf_counters(&opts, &mut counters, &mut perf_counter_names)?;
 
@@ -7783,7 +7770,7 @@ pub fn bpf_load_probe(
     }
     let kernel = kernel_release_major_minor();
     let ring_plan = plan_ringbufs(num_cpus, opts.ringbuf_size_mib, opts.ringbuf_shards, kernel);
-    let old_kernel = is_old_kernel();
+    let old_kernel = needs_classic_tracepoint(kernel);
 
     // The recorder is only consulted for trace-event probes while configuring;
     // no output sink is initialised for a load-only probe.
@@ -8180,6 +8167,14 @@ mod tests {
         for new in [Some((6, 8)), Some((6, 12)), Some((6, 18)), Some((7, 1))] {
             assert_eq!(plan_ringbufs(192, 25, 0, new).nr_rings, 64, "{new:?}");
         }
+    }
+
+    #[test]
+    fn tracepoint_kernel_version_boundary() {
+        assert!(needs_classic_tracepoint(Some((6, 9))));
+        assert!(!needs_classic_tracepoint(Some((6, 10))));
+        assert!(!needs_classic_tracepoint(Some((7, 0))));
+        assert!(!needs_classic_tracepoint(None));
     }
 
     #[test]
